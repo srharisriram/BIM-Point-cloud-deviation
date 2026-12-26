@@ -1,0 +1,47 @@
+# ==============================================================================
+# Configuration for AI-Based 3D Point Cloud Analysis & BIM Deviation Detection
+# ==============================================================================
+
+project:
+  name: "bim-pointcloud-deviation"
+  random_seed: 42
+
+paths:
+  raw_dir: "data/raw"
+  interim_dir: "data/interim"
+  processed_dir: "data/processed"
+  sample_dir: "data/sample"
+  models_dir: "models"
+  figures_dir: "reports/figures"
+  logs_dir: "reports/logs"
+
+# Tolerance thresholds in millimetres (mm)
+# - Within tolerance: abs(deviation) <= within_mm
+# - Minor deviation:  within_mm < abs(deviation) <= minor_mm
+# - Major deviation:  abs(deviation) > minor_mm
+tolerances:
+  within_mm: 10.0
+  minor_mm: 25.0
+
+preprocessing:
+  voxel_size_mm: 20.0
+  outlier_nb_neighbors: 20
+  outlier_std_ratio: 2.0
+  bbox_margin_mm: 500.0
+  normal_radius_mm: 100.0
+  normal_max_nn: 30
+
+registration:
+  voxel_size_coarse_mm: 100.0
+  icp_max_correspondence_mm: 50.0
+  icp_max_iteration: 100
+
+deviation:
+  min_points_per_element: 30
+  min_coverage_pct: 10.0
+
+training:
+  train_ratio: 0.70
+  val_ratio: 0.15
+  test_ratio: 0.15
+  prioritise_major_recall: true

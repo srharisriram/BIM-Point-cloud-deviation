@@ -1,0 +1,55 @@
+{
+  "version": "1.0.0",
+  "trained_at": "20261222_051756",
+  "best_classifier": "XGBoost",
+  "classification_metrics": {
+    "DummyClassifier": {
+      "accuracy": 0.8946,
+      "macro_f1": 0.3148,
+      "major_recall": 1.0
+    },
+    "LogisticRegression": {
+      "accuracy": 0.6803,
+      "macro_f1": 0.3548,
+      "major_recall": 0.7344
+    },
+    "RandomForest": {
+      "accuracy": 0.8808,
+      "macro_f1": 0.499,
+      "major_recall": 0.9536
+    },
+    "XGBoost": {
+      "accuracy": 0.8948,
+      "macro_f1": 0.5093,
+      "major_recall": 0.9711
+    }
+  },
+  "best_regressor": "Ridge",
+  "regression_metrics": {
+    "DummyRegressor": {
+      "mae_mm": 37.47,
+      "rmse_mm": 46.46,
+      "r2": -0.303
+    },
+    "Ridge": {
+      "mae_mm": 28.17,
+      "rmse_mm": 30.9,
+      "r2": 0.4236
+    },
+    "RandomForestRegressor": {
+      "mae_mm": 30.61,
+      "rmse_mm": 34.23,
+      "r2": 0.293
+    },
+    "XGBRegressor": {
+      "mae_mm": 41.23,
+      "rmse_mm": 51.14,
+      "r2": -0.5785
+    }
+  },
+  "split_sizes": {
+    "train": 208224,
+    "val": 29759,
+    "test": 50231
+  }
+}
