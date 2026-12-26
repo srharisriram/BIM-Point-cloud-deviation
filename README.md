@@ -132,6 +132,7 @@ See [docs/user_guide.md](docs/user_guide.md) for a step-by-step walkthrough of a
 
 ## 14. Live Demo
 - **Streamlit Community Cloud:** *(Link will be added in Phase 11 deployment)*
+- https://bim-point-cloud-deviation-rxhnrqyqijxz5cw932n2oo.streamlit.app/
 
 ## 15. Tech Stack
 - **3D & BIM:** `open3d`, `ifcopenshell`, `trimesh`, `laspy`, `scipy`
