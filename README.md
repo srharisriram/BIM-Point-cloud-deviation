@@ -142,8 +142,8 @@ See [docs/user_guide.md](docs/user_guide.md) for a step-by-step walkthrough of a
 
 ## 16. Author
 **Hari Sri Ram** — BE Civil Engineering | MBA (Operations) | Revit Architecture BIM Modeler transitioning into Data Science & Construction AI.
-- LinkedIn: `https://www.linkedin.com/in/your-profile`
-- GitHub: `https://github.com/your-username`
+- LinkedIn: `https://www.linkedin.com/in/srharisriramtnv
+- GitHub: `https://github.com/srharisriram`
 
 ## 17. License
 Licensed under the [MIT License](LICENSE).
