@@ -152,12 +152,59 @@ def build_ply_bytes(pt_df: pd.DataFrame, within_mm: float, minor_mm: float) -> b
     return (header + "\n".join(lines)).encode("utf-8")
 
 
+def _load_uploaded_point_cloud(pc_path: Path) -> np.ndarray:
+    """Load .ply, .xyz, or .pts into an (N, 3) float64 array without Open3D."""
+    import trimesh
+
+    ext = pc_path.suffix.lower()
+    if ext == ".ply":
+        loaded = trimesh.load(str(pc_path), process=False)
+        pts = np.asarray(loaded.vertices, dtype=np.float64)
+    else:
+        pts = np.loadtxt(str(pc_path), usecols=(0, 1, 2), dtype=np.float64)
+    return pts
+
+
+def _icp_rigid_kdtree(
+    src: np.ndarray,
+    tgt: np.ndarray,
+    max_corr_m: float = 0.15,
+    max_iter: int = 20,
+) -> np.ndarray:
+    """Fast rigid ICP alignment using SciPy cKDTree + Kabsch SVD."""
+    from scipy.spatial import cKDTree
+
+    aligned = src.copy()
+    aligned += tgt.mean(axis=0) - aligned.mean(axis=0)
+    tree = cKDTree(tgt)
+
+    for _ in range(max_iter):
+        dists, idxs = tree.query(aligned, k=1, workers=-1)
+        mask = dists <= max_corr_m
+        if mask.sum() < 50:
+            break
+        p = aligned[mask]
+        q = tgt[idxs[mask]]
+        p_c = p - p.mean(axis=0)
+        q_c = q - q.mean(axis=0)
+        h = p_c.T @ q_c
+        u, _, vt = np.linalg.svd(h)
+        r = vt.T @ u.T
+        if np.linalg.det(r) < 0:
+            vt[-1, :] *= -1
+            r = vt.T @ u.T
+        aligned = (aligned - p.mean(axis=0)) @ r.T + q.mean(axis=0)
+
+    return aligned
+
+
 def process_uploaded_files(pc_file, ifc_file, voxel_mm: float, within_mm: float, minor_mm: float):
-    """Run lightweight alignment + distance check on uploaded files (with Open3D if available)."""
+    """Run lightweight alignment + distance check on uploaded files (no Open3D required)."""
     try:
         import ifcopenshell
         import ifcopenshell.geom
-        import open3d as o3d
+        import trimesh
+        from scipy.spatial import cKDTree
     except Exception as exc:
         st.error(f"3D processing library unavailable on this server: {exc}. Please use the Sample Demo.")
         return None, None
@@ -173,26 +220,30 @@ def process_uploaded_files(pc_file, ifc_file, voxel_mm: float, within_mm: float,
         pc_path.write_bytes(pc_file.getbuffer())
         ifc_path.write_bytes(ifc_file.getbuffer())
 
-        progress.progress(20, text="Loading point cloud...")
-        pcd = o3d.io.read_point_cloud(str(pc_path))
-        if len(pcd.points) == 0:
+        progress.progress(20, text="Loading & voxel down-sampling point cloud...")
+        pts = _load_uploaded_point_cloud(pc_path)
+        if len(pts) == 0:
             st.error("Uploaded point cloud has 0 readable points. Please check the file format.")
             return None, None
-        pcd = pcd.voxel_down_sample(max(voxel_mm, 20.0) / 1000.0)
-        if len(pcd.points) > 40000:
+
+        if np.max(pts.max(axis=0) - pts.min(axis=0)) > 500.0:
+            pts = pts / 1000.0
+
+        voxel_m = max(voxel_mm, 20.0) / 1000.0
+        vox_idx = np.floor(pts / voxel_m).astype(np.int64)
+        _, uniq_idx = np.unique(vox_idx, axis=0, return_index=True)
+        pts = pts[uniq_idx]
+        if len(pts) > 35000:
             rng = np.random.default_rng(42)
-            idx = rng.choice(len(pcd.points), size=40000, replace=False)
-            pcd = pcd.select_by_index(idx)
-        pcd.estimate_normals()
+            pts = pts[rng.choice(len(pts), size=35000, replace=False)]
 
         progress.progress(45, text="Extracting BIM IFC meshes...")
         model = ifcopenshell.open(str(ifc_path))
         settings = ifcopenshell.geom.settings()
         settings.set(settings.USE_WORLD_COORDS, True)
-        scene = o3d.t.geometry.RaycastingScene()
-        combined = o3d.geometry.TriangleMesh()
+
         elem_meta = []
-        gid_to_eid = {}
+        surf_pts_list, surf_nrm_list, surf_eid_list = [], [], []
         eid = 0
         for prod in model.by_type("IfcProduct"):
             if prod.is_a() in {"IfcSpace", "IfcOpeningElement", "IfcSite"} or not getattr(prod, "Representation", None):
@@ -204,11 +255,19 @@ def process_uploaded_files(pc_file, ifc_file, voxel_mm: float, within_mm: float,
                 if len(v) == 0 or len(f) == 0:
                     continue
                 eid += 1
-                m = o3d.geometry.TriangleMesh(o3d.utility.Vector3dVector(v), o3d.utility.Vector3iVector(f))
-                gid = int(scene.add_triangles(o3d.t.geometry.TriangleMesh.from_legacy(m)))
-                gid_to_eid[gid] = eid
-                combined += m
-                elem_meta.append({"element_id": eid, "type": prod.is_a(), "level": "Level 1", "name": getattr(prod, "Name", None) or prod.is_a()})
+                mesh = trimesh.Trimesh(vertices=v, faces=f, process=False)
+                n_samp = max(200, min(2500, int(mesh.area * 150)))
+                s_pts, face_idx = trimesh.sample.sample_surface(mesh, n_samp)
+                s_nrm = mesh.face_normals[face_idx]
+                surf_pts_list.append(s_pts)
+                surf_nrm_list.append(s_nrm)
+                surf_eid_list.append(np.full(len(s_pts), eid, dtype=np.int32))
+                elem_meta.append({
+                    "element_id": eid,
+                    "type": prod.is_a(),
+                    "level": "Level 1",
+                    "name": getattr(prod, "Name", None) or prod.is_a(),
+                })
             except Exception:
                 continue
 
@@ -216,30 +275,26 @@ def process_uploaded_files(pc_file, ifc_file, voxel_mm: float, within_mm: float,
             st.error("No 3D geometry found inside the uploaded IFC file.")
             return None, None
 
-        progress.progress(70, text="Aligning scan to BIM...")
-        target_pcd = combined.sample_points_uniformly(50000)
-        target_pcd.estimate_normals()
-        init_T = np.eye(4)
-        init_T[:3, 3] = np.asarray(target_pcd.points).mean(axis=0) - np.asarray(pcd.points).mean(axis=0)
-        icp = o3d.pipelines.registration.registration_icp(
-            pcd, target_pcd, 0.08, init_T,
-            o3d.pipelines.registration.TransformationEstimationPointToPlane(),
-        )
-        pcd.transform(icp.transformation)
+        bim_pts = np.vstack(surf_pts_list)
+        bim_nrms = np.vstack(surf_nrm_list)
+        bim_eids = np.concatenate(surf_eid_list)
+
+        progress.progress(70, text="Aligning scan to BIM (ICP)...")
+        pts_aligned = _icp_rigid_kdtree(pts, bim_pts, max_corr_m=0.15, max_iter=20)
 
         progress.progress(90, text="Computing signed deviations...")
-        pts = np.asarray(pcd.points)
-        ans = scene.compute_closest_points(o3d.core.Tensor(pts.astype(np.float32)))
-        diff = pts - ans["points"].numpy()
-        dist_mm = np.linalg.norm(diff, axis=1) * 1000.0
-        sign = np.where(np.sum(diff * ans["primitive_normals"].numpy(), axis=1) >= 0, 1.0, -1.0)
-        eids = [gid_to_eid.get(int(g), -1) for g in ans["geometry_ids"].numpy()]
+        tree = cKDTree(bim_pts)
+        dists_m, nn_idx = tree.query(pts_aligned, k=1, workers=-1)
+        diff = pts_aligned - bim_pts[nn_idx]
+        dist_mm = dists_m * 1000.0
+        sign = np.where(np.sum(diff * bim_nrms[nn_idx], axis=1) >= 0.0, 1.0, -1.0)
+        eids = bim_eids[nn_idx]
         elookup = {e["element_id"]: e for e in elem_meta}
 
         pt_df = pd.DataFrame({
-            "x": pts[:, 0], "y": pts[:, 1], "z": pts[:, 2],
+            "x": pts_aligned[:, 0], "y": pts_aligned[:, 1], "z": pts_aligned[:, 2],
             "element_id": eids,
-            "element_type": [elookup.get(i, {}).get("type", "Unknown") for i in eids],
+            "element_type": [elookup.get(int(i), {}).get("type", "Unknown") for i in eids],
             "signed_dev_mm": np.round(sign * dist_mm, 2),
             "abs_dev_mm": np.round(dist_mm, 2),
             "deviation_class": [classify_deviation(d, within_mm, minor_mm) for d in dist_mm],
@@ -249,10 +304,17 @@ def process_uploaded_files(pc_file, ifc_file, voxel_mm: float, within_mm: float,
         for e in elem_meta:
             sub = pt_df[pt_df["element_id"] == e["element_id"]]
             if len(sub) < 20:
-                rows.append({**e, "point_count": len(sub), "coverage_pct": 0.0, "mean_abs_dev_mm": np.nan, "deviation_class": "Insufficient data"})
+                rows.append({
+                    **e, "point_count": len(sub), "coverage_pct": 0.0,
+                    "mean_abs_dev_mm": np.nan, "deviation_class": "Insufficient data",
+                })
             else:
                 mdev = float(sub["abs_dev_mm"].mean())
-                rows.append({**e, "point_count": len(sub), "coverage_pct": 50.0, "mean_abs_dev_mm": round(mdev, 2), "deviation_class": classify_deviation(mdev, within_mm, minor_mm)})
+                rows.append({
+                    **e, "point_count": len(sub), "coverage_pct": 50.0,
+                    "mean_abs_dev_mm": round(mdev, 2),
+                    "deviation_class": classify_deviation(mdev, within_mm, minor_mm),
+                })
         progress.progress(100, text="Done!")
         return pt_df, pd.DataFrame(rows)
 

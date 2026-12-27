@@ -1,7 +1,7 @@
-﻿# Cloud-safe pinned dependencies for Streamlit Community Cloud (Plotly 3D viewer)
-# For full offline 3D point-cloud & IFC processing (Open3D, IfcOpenShell, SHAP),
-# install requirements-dev.txt locally.
+﻿# Cloud-safe pinned dependencies for Streamlit Community Cloud (Plotly 3D viewer + IFC/PLY upload)
+# Open3D is intentionally kept in requirements-dev.txt for offline desktop processing.
 fpdf2==2.9.0
+ifcopenshell==0.9.0.post1
 joblib==1.6.0
 numpy==2.5.5
 openpyxl==3.1.5
@@ -10,5 +10,7 @@ plotly==7.2.0
 pyarrow==26.0.1
 PyYAML==6.0.5
 scikit-learn==1.10.0
+scipy==1.18.1
 streamlit==1.68.0
+trimesh==5.2.5
 xgboost==3.4.1
